@@ -15,6 +15,10 @@ export class RecoverableSignature {
     return (signedInt[0] == 0) ? signedInt.subarray(1) : signedInt;
   }
 
+  public static padUInt(unsignedInt: Uint8Array): Uint8Array {
+    return (unsignedInt.byteLength < 32) ? secp.etc.concatBytes(new Uint8Array(32 - unsignedInt.byteLength), unsignedInt) : unsignedInt;
+  }
+
   constructor(props: RecoverableSignatureProps) {
     if (props.hash && props.tlvData) {
       this.fromTLV(props.hash, props.tlvData);
@@ -24,6 +28,8 @@ export class RecoverableSignature {
   }
 
   public static recoverFromSignature(recId: number, hash: Uint8Array, r: Uint8Array, s: Uint8Array, compressed: boolean): Uint8Array {
+    r = RecoverableSignature.padUInt(r);
+    s = RecoverableSignature.padUInt(s);
     let signature = new Uint8Array(r.byteLength + s.byteLength + 1);
     signature[0] = recId;
     signature.set(r, 1);

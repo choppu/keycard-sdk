@@ -149,11 +149,11 @@ function createChannel(): any {
                 console.log("ECDH is not supported by this applet version");
               }
 
-              if (cmdSet.applicationInfo.hasNDEFCapability()) {
+              if (cmdSet.applicationInfo.hasNDEFCapability() && cmdSet.applicationInfo.appVersion >= 0x0302) {
                 const ndef = await cmdSet.getNDEF();
                 console.log("NDEF: " + hx(ndef));
               } else {
-                console.log("The card has no NDEF capability");
+                console.log("NDEF read is not supported by this applet version");
               }
 
               let hash = Keycard.CryptoUtils.stringToUint8Array("thiscouldbeahashintheorysoitisok");
