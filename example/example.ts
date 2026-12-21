@@ -131,7 +131,7 @@ function createChannel(): any {
               console.log("Derived key 1: " + hx(extendedKey.deriveChild(1).publicKey!));
               console.log("Derived key 2: " + hx(extendedKey.deriveChild(2).publicKey!));
 
-              if (cmdSet.applicationInfo.appVersion >= 0x0301) {
+              if (cmdSet.applicationInfo.appVersion >= 0x0400) {
                 const ecdhEip1581PathData = new Uint8Array(65 + eip1581Path.data.length);
                 ecdhEip1581PathData.set(peerPub, 0);
                 ecdhEip1581PathData.set(eip1581Path.data, 65);
