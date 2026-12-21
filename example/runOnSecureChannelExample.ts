@@ -1,7 +1,7 @@
 import { Keycard } from "../dist/index.js"
 import pcsclite from "@nonth/pcsclite";
 import { TestStorage } from "./test_pairing_storage.ts";
-import { KManagerError, LOADED, PAIRED } from "../dist/keycard-manager.js";
+import { KManagerError, LOADED, PAIRED, CardAuthenticationError, CardUntrustedCAError } from "../dist/keycard-manager.js";
 import { Constants } from "../dist/constants.js";
 import { Mnemonic } from "../dist/mnemonic.js";
 import { Commandset } from "../dist/commandset.js";
@@ -42,8 +42,8 @@ function createChannel(): any {
 
             if (channel) {
               const keycardManager = new Keycard.KeycardManager(pairingStorage, whitelistedPubKeysStorage);
-              const devCAKey = new Uint8Array([0x02, 0x58, 0x77, 0x22, 0x0a, 0xaa, 0xe6, 0xe5, 0x4a, 0x6f, 0x97, 0x46, 0x02, 0xd5, 0x99, 0x5c, 0x0f, 0xe2, 0x4a, 0x3e, 0xa7, 0xdd, 0xab, 0xd8, 0x64, 0x4b, 0xec, 0x79, 0x5b, 0x9d, 0xa0, 0x07, 0x43]);
               const authCert = new Uint8Array([0x02, 0x9a, 0xb9, 0x9e, 0xe1, 0xe7, 0xa7, 0x1b, 0xdf, 0x45, 0xb3, 0xf9, 0xc5, 0x8c, 0x99, 0x86, 0x6f, 0xf1, 0x29, 0x4d, 0x2c, 0x1e, 0x30, 0x4e, 0x22, 0x8a, 0x86, 0xe1, 0x0c, 0x33, 0x43, 0x50, 0x1c]);
+              let trustedCaKeys = [authCert];
               const transactionData = new Uint8Array([0xf8, 0x6c, 0x80, 0x85, 0x04, 0xe3, 0xb2, 0x92, 0x00, 0x82, 0x52, 0x4c, 0x94, 0xc3, 0x90, 0xcc, 0x49, 0xa3, 0x27, 0x36, 0xa5, 0x87, 0x33, 0xcf, 0x46, 0xbe, 0x42, 0xf7, 0x34, 0xdd, 0x4f, 0x53, 0xcb, 0x88, 0x0d, 0xe0, 0xb6, 0xb3, 0xa7, 0x64, 0x00, 0x00, 0x01, 0x25, 0xa0, 0x5a, 0xb2, 0xf4, 0x8b, 0xdc, 0x67, 0x52, 0x19, 0x14, 0x40, 0xce, 0x62, 0x08, 0x8b, 0x9e, 0x42, 0xf2, 0x02, 0x15, 0xee, 0x43, 0x05, 0x40, 0x35, 0x79, 0xaa, 0x2e]); 
               let response: KeycardManagerResponse;
 
@@ -63,11 +63,33 @@ function createChannel(): any {
                 console.log("Command executed succesfully");
               });
 
-              response = await keycardManager.runOnSecureChannel(
+              keycardManager.emitter.subscribe("card-whitelisted", (data: KeycardManagerResponseData) => {
+                console.log("Card identity key added to whitelist: " + hx(data.whitelistedPubKey!));
+              });
+
+              const runPaired = async (caPublicKeys: Uint8Array[], skipVerificationUID: Uint8Array[] = []) => keycardManager.runOnSecureChannel(
                 channel,
                 PAIRED,
-                { newPin: '000000', skipVerificationUID: [], caPublicKeys: [authCert, devCAKey] },
-                async (cmdSet: Commandset) => (await cmdSet.generateMnemonic(Constants.GENERATE_MNEMONIC_12_WORDS)).checkOK().data              );
+                { newPin: '000000', skipVerificationUID, caPublicKeys },
+                async (cmdSet: Commandset) => (await cmdSet.generateMnemonic(Constants.GENERATE_MNEMONIC_12_WORDS)).checkOK().data
+              );
+
+              try {
+                response = await runPaired(trustedCaKeys);
+              } catch (err: any) {
+                if (err instanceof KManagerError && err.errorCode == CardUntrustedCAError) {
+                  console.log("Card certificate signed by unknown CA: " + hx(err.cardData.untrustedCaPubKey));
+                  console.log("Accepting the CA and reconnecting");
+                  trustedCaKeys = [...trustedCaKeys, err.cardData.untrustedCaPubKey];
+                  response = await runPaired(trustedCaKeys);
+                } else if (err instanceof KManagerError && err.errorCode == CardAuthenticationError) {
+                  console.log("Card cannot attest, UID: " + hx(err.cardData.cardInfo.instanceUID));
+                  console.log("Trusting this card by UID and reconnecting");
+                  response = await runPaired(trustedCaKeys, [err.cardData.cardInfo.instanceUID]);
+                } else {
+                  throw err;
+                }
+              }
 
               if (response.status == 'error') {
                 console.log(response.data.message);
@@ -83,7 +105,7 @@ function createChannel(): any {
               response = await keycardManager.runOnSecureChannel(
                 channel,
                 PAIRED,
-                { pin: '000000', skipVerificationUID: [], caPublicKeys: [authCert] },
+                { pin: '000000', skipVerificationUID: [], caPublicKeys: trustedCaKeys },
                 async (cmdSet: Commandset) => {
                   if(cmdSet.applicationInfo!.appVersion < 0x0400) {
                     await cmdSet.autoUnpair();
@@ -97,7 +119,7 @@ function createChannel(): any {
               response = await keycardManager.runOnSecureChannel(
                 channel,
                 PAIRED,
-                { pin: '000000', skipVerificationUID: [cardInfo.instanceUID], caPublicKeys: [authCert] },
+                { pin: '000000', skipVerificationUID: [cardInfo.instanceUID], caPublicKeys: trustedCaKeys },
                 async (cmdSet: Commandset) => {
                   const resp = (await cmdSet.loadBIP32KeyPair(mn.toBIP32KeyPair())).checkOK();
 
@@ -117,7 +139,7 @@ function createChannel(): any {
               response = await keycardManager.runOnSecureChannel(
                 channel,
                 LOADED,
-                { pin: '000000', pairingPassword: 'KeycardDefaultPairing', skipVerificationUID: [cardInfo.instanceUID], caPublicKeys: [authCert] },
+                { pin: '000000', pairingPassword: 'KeycardDefaultPairing', skipVerificationUID: [cardInfo.instanceUID], caPublicKeys: trustedCaKeys },
                 async (cmdSet: Commandset) => {
                   let resp = (await cmdSet.signWithPath(transactionData, "m", false)).checkOK();
                   if(cmdSet.applicationInfo!.appVersion < 0x0400) {

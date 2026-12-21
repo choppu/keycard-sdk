@@ -38,5 +38,8 @@
     "jest": "^30.4.2",
     "ts-jest": "^29.4.11",
     "ts-node": "^10.9.2"
+  },
+  "allowScripts": {
+    "github:choppu/node-pcsclite#26d0282f815102ee68885e4adcb437598e3ad34c": true
   }
 }
