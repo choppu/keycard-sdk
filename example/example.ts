@@ -22,6 +22,9 @@ const caPubKey = new Uint8Array([
   0x43
 ]);
 
+const cardPin = "000000";
+const cardPuk = "123456123456";
+
 const isdAid = new Uint8Array([0xa0, 0x00, 0x00, 0x01, 0x51, 0x00, 0x00, 0x00]);
 
 const peerPub = new Uint8Array(Buffer.from("0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8", "hex"));
@@ -61,7 +64,7 @@ function createChannel(): any {
 
               if (cmdSet.applicationInfo.initializedCard == false) {
                 let pairingPass = (cmdSet.applicationInfo.appVersion < 0x0400) ? undefined : "KeycardDefaultPairing";
-                (await cmdSet.init("123456", "123456123456", pairingPass)).checkOK();
+                (await cmdSet.init(cardPin, cardPuk, pairingPass)).checkOK();
                 (await cmdSet.select()).checkOK();
               }
 
@@ -117,7 +120,7 @@ function createChannel(): any {
               console.log("Binary seed: " + hx(mnemonic.toBinarySeed()));
 
               console.log("Verify PIN");
-              (await cmdSet.verifyPIN("000000")).checkAuthOK();
+              (await cmdSet.verifyPIN(cardPin)).checkAuthOK();
 
               if (!status.hasMasterKey) {
                 (await cmdSet.loadBIP32KeyPair(mnemonic.toBIP32KeyPair())).checkOK();
@@ -128,22 +131,30 @@ function createChannel(): any {
               console.log("Derived key 1: " + hx(extendedKey.deriveChild(1).publicKey!));
               console.log("Derived key 2: " + hx(extendedKey.deriveChild(2).publicKey!));
 
-              const ecdhEip1581PathData = new Uint8Array(65 + eip1581Path.data.length);
-              ecdhEip1581PathData.set(peerPub, 0);
-              ecdhEip1581PathData.set(eip1581Path.data, 65);
+              if (cmdSet.applicationInfo.appVersion >= 0x0301) {
+                const ecdhEip1581PathData = new Uint8Array(65 + eip1581Path.data.length);
+                ecdhEip1581PathData.set(peerPub, 0);
+                ecdhEip1581PathData.set(eip1581Path.data, 65);
 
-              const ecdhEip1581PatResp = (await cmdSet.ecdh(ecdhEip1581PathData)).checkOK();
-              console.log("ECDH with eip1581Path shared x: " + hx(ecdhEip1581PatResp.data));
+                const ecdhEip1581PatResp = (await cmdSet.ecdh(ecdhEip1581PathData)).checkOK();
+                console.log("ECDH with eip1581Path shared x: " + hx(ecdhEip1581PatResp.data));
 
-              const ecdhNip44PathhData = new Uint8Array(65 + nip44Path.data.length);
-              ecdhNip44PathhData.set(peerPub, 0);
-              ecdhNip44PathhData.set(nip44Path.data, 65);
+                const ecdhNip44PathhData = new Uint8Array(65 + nip44Path.data.length);
+                ecdhNip44PathhData.set(peerPub, 0);
+                ecdhNip44PathhData.set(nip44Path.data, 65);
 
-              const ecdhNip44PathResp = (await cmdSet.ecdh(ecdhNip44PathhData)).checkOK();
-              console.log("ECDH with nip44Path shared x: " + hx(ecdhNip44PathResp.data));
+                const ecdhNip44PathResp = (await cmdSet.ecdh(ecdhNip44PathhData)).checkOK();
+                console.log("ECDH with nip44Path shared x: " + hx(ecdhNip44PathResp.data));
+              } else {
+                console.log("ECDH is not supported by this applet version");
+              }
 
-              const ndef = await cmdSet.getNDEF();
-              console.log("NDEF: " + hx(ndef));
+              if (cmdSet.applicationInfo.hasNDEFCapability()) {
+                const ndef = await cmdSet.getNDEF();
+                console.log("NDEF: " + hx(ndef));
+              } else {
+                console.log("The card has no NDEF capability");
+              }
 
               let hash = Keycard.CryptoUtils.stringToUint8Array("thiscouldbeahashintheorysoitisok");
               let signature = new Keycard.RecoverableSignature({ hash: hash, tlvData: (await cmdSet.signWithPath(hash, "m/44'/60'/0'/0/1", false)).checkOK().data } as RecoverableSignatureProps);
@@ -154,7 +165,7 @@ function createChannel(): any {
               console.log("R: " + hx(signature.r!));
               console.log("S: " + hx(signature.s!));
 
-              if (cmdSet.applicationInfo.appVersion > 0x0400) {
+              if (cmdSet.applicationInfo.appVersion >= 0x0400) {
                 const schnorrSignature = (await cmdSet.signWithPath(hash, "m/44'/60'/0'/0/1", false, SIGN_P2_BIP340_SCHNORR)).checkOK().data;
                 const isValidSig = await CryptoUtils.verifySchnorrSignature(hash, schnorrSignature);
 
