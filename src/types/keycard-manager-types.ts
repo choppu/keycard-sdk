@@ -23,6 +23,7 @@ export type KeycardManagerResponseData = {
   cardInfo: ApplicationInfo;
   cardAuthentic?: boolean;
   untrustedCaPubKey?: Uint8Array;
+  whitelistedPubKey?: Uint8Array;
   paired?: boolean;
   pinRetry?: number;
   pukRetry?: number;

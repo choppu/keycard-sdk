@@ -278,7 +278,9 @@ export class KeycardManager  {
 
           if(this.whitelistedPKStorage) {
             const cert = Certificate.fromTLV(applicationInfo.certificateData);
-            this.whitelistedPKStorage.addPubKeyToWhitelisted(cert.identPub);
+            respData.whitelistedPubKey = cert.identPub;
+            await this.whitelistedPKStorage.addPubKeyToWhitelisted(cert.identPub);
+            this.emitter.emit("card-whitelisted", respData);
           }
 
         } catch(err: any) {
