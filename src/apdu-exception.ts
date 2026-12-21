@@ -30,3 +30,12 @@ export class CardIOError extends Error {
     super("CardIO Error: " + err);
   }
 }
+
+export class UntrustedCAError extends Error {
+  caPubKey: Uint8Array;
+
+  constructor(caPubKey: Uint8Array) {
+    super("Card certificate verification failed: unknown CA public key");
+    this.caPubKey = caPubKey;
+  }
+}

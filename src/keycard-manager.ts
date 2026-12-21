@@ -6,7 +6,7 @@ import { KeycardManagerArgs, KeycardManagerResponse, KeycardManagerResponseData 
 import { PairingStorage } from './pairing-storage.ts';
 import { CryptoUtils } from './crypto-utils.ts';
 import { Certificate } from './certificate.ts';
-import { APDUException, CardIOError, WrongPINException } from './apdu-exception.ts';
+import { CardIOError, UntrustedCAError, WrongPINException } from './apdu-exception.ts';
 import { Pairing } from './pairing.ts';
 import { ApplicationStatus } from './application-status.ts';
 import { Constants } from './constants.ts';
@@ -24,6 +24,7 @@ export const CardPairingError = 0xca61;
 export const CardSecureChannelError = 0xca53;
 export const CardLoadKeyError = 0xca13;
 export const CardAuthenticationError = 0xcaa4;
+export const CardUntrustedCAError = 0xcaa5;
 export const CardPinVerificationError = 0xca91;
 export const CardRequiredStateError = 0xca83;
 export const CardCmdExecutionError = 0xc095;
@@ -72,37 +73,31 @@ export class KeycardManager  {
   }
 
   private async verifyAuthenticity(cmdSet: Commandset, instanceUID: Uint8Array, skipVerificationUID: Uint8Array[], caPublicKeys: Uint8Array[]): Promise<boolean> {
-    if (caPublicKeys.length == 0 && skipVerificationUID.map(uid => uid == instanceUID)) {
-      return true;
-    }
+    let cardCaPubKey: Uint8Array | null = null;
 
     try {
-      let rawChallenge = CryptoUtils.getRandomBytes(32);
-      let data = (await cmdSet.identifyCard(rawChallenge)).checkOK().data;
-      let cardPubKey = Certificate.verifyIdentity(rawChallenge, data);
-
-      if (cardPubKey == null) {
-        return false;
-      }
-
-      if (caPublicKeys) {
-        for (let i = 0; i < caPublicKeys.length; i++) {
-          if (CryptoUtils.Uint8ArrayEqual(caPublicKeys[i], cardPubKey)) {
-            return true;
-          }
-        }
+      if (caPublicKeys.length > 0) {
+        let rawChallenge = CryptoUtils.getRandomBytes(32);
+        let data = (await cmdSet.identifyCard(rawChallenge)).checkOK().data;
+        cardCaPubKey = Certificate.verifyIdentity(rawChallenge, data);
       }
     } catch (err: any) {
-      if (err instanceof APDUException) {
-        if (err.sw == 0x6985) {
-          return false;
-        } else {
-          throw (err);
-        }
+      if (err instanceof CardIOError) {
+        throw err;
       }
     }
 
-    return false;
+    const uidSkipped = skipVerificationUID.some(uid => CryptoUtils.Uint8ArrayEqual(uid, instanceUID));
+
+    if (cardCaPubKey !== null) {
+      if (caPublicKeys.some(ca => CryptoUtils.Uint8ArrayEqual(ca, cardCaPubKey!)) || uidSkipped) {
+        return true;
+      }
+
+      throw new UntrustedCAError(cardCaPubKey);
+    }
+
+    return uidSkipped;
   }
 
   private async tryAutoPair(pairingPassword: string | Uint8Array, cmdSet: Commandset, pairingStorage: PairingStorage, uid: Uint8Array): Promise<{ paired: boolean, pairing: string | null }> {
@@ -136,8 +131,20 @@ export class KeycardManager  {
 
     try {
       let cmdSet = new Commandset(channel, args.caPublicKeys, whitelistedPubKeys);
-      let applicationInfo = new ApplicationInfo((await cmdSet.select()).checkOK().data);
       let respData: KeycardManagerResponseData = {} as KeycardManagerResponseData;
+      let applicationInfo!: ApplicationInfo;
+
+      try {
+        applicationInfo = new ApplicationInfo((await cmdSet.select()).checkOK().data);
+      } catch (err: any) {
+        if (err instanceof UntrustedCAError) {
+          respData.cardInfo = cmdSet.applicationInfo!;
+          respData.untrustedCaPubKey = err.caPubKey;
+          throw new KManagerError(`Card certificate verification failed. ${err}`, CardUntrustedCAError, respData);
+        }
+
+        throw err;
+      }
 
       initialized = applicationInfo.initializedCard;
       cardAuthentic = true;
@@ -178,7 +185,18 @@ export class KeycardManager  {
             return { status: 'error', data: respData };
           }
 
-          cardAuthentic = await this.verifyAuthenticity(cmdSet, applicationInfo.instanceUID, args.skipVerificationUID!, args.caPublicKeys!);
+          try {
+            cardAuthentic = await this.verifyAuthenticity(cmdSet, applicationInfo.instanceUID, args.skipVerificationUID!, cmdSet.caPublicKeys);
+          } catch (err: any) {
+            if (err instanceof UntrustedCAError) {
+              respData.cardAuthentic = false;
+              respData.untrustedCaPubKey = err.caPubKey;
+              throw new KManagerError(`Card is not authentic. ${err}`, CardUntrustedCAError, respData);
+            }
+
+            throw err;
+          }
+
           respData.cardAuthentic = cardAuthentic;
 
           if (!cardAuthentic) {
@@ -224,7 +242,17 @@ export class KeycardManager  {
             return { status: 'error', data: respData };
           }
 
-          cardAuthentic = await this.verifyAuthenticity(cmdSet, applicationInfo.instanceUID, args.skipVerificationUID!, args.caPublicKeys!);
+          try {
+            cardAuthentic = await this.verifyAuthenticity(cmdSet, applicationInfo.instanceUID, args.skipVerificationUID!, cmdSet.caPublicKeys);
+          } catch (err: any) {
+            if (err instanceof UntrustedCAError) {
+              respData.cardAuthentic = false;
+              respData.untrustedCaPubKey = err.caPubKey;
+              throw new KManagerError(`Error opening secure channel. ${err}`, CardUntrustedCAError, respData);
+            }
+
+            throw err;
+          }
 
           if (cardAuthentic) {
             let r = await this.tryAutoPair(sessionPairingPassword, cmdSet, this.pairingStorage, applicationInfo.instanceUID);

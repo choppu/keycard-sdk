@@ -1,7 +1,7 @@
 import { randomBytes } from "@noble/hashes/utils";
 import * as secp from '@noble/secp256k1';
 import { APDUCommand } from "./apdu-command.ts";
-import { APDUException } from "./apdu-exception.ts";
+import { APDUException, UntrustedCAError } from "./apdu-exception.ts";
 import { APDUResponse } from "./apdu-response.ts";
 import { CardChannel } from "./card-channel.ts";
 import { Certificate } from "./certificate.ts";
@@ -174,7 +174,7 @@ export class SecureChannelV2 implements SecureChannel {
     const caTrusted = this.isCardTrusted(caPub!);
 
     if (!caTrusted && !whitelisted) {
-      throw new APDUException("Card certificate verification failed: unknown CA public key and card not whitelisted");
+      throw new UntrustedCAError(caPub!);
     }
   }
 

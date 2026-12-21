@@ -89,7 +89,7 @@ export class Commandset {
   whitelistedCardPublicKeys!: Uint8Array[];
 
   constructor(channel: CardChannel, caPublicKeys?: Uint8Array[], whitelistedCaPubKey?: Uint8Array[]) {
-    const cardPubKey = caPublicKeys ? caPublicKeys: [DEFAULT_CA_PUBLIC_KEY];
+    const cardPubKey = caPublicKeys && caPublicKeys.length > 0 ? caPublicKeys : [DEFAULT_CA_PUBLIC_KEY];
     const wCardPubKeys = whitelistedCaPubKey ? whitelistedCaPubKey : [] as Uint8Array[];
     this.createSecureChannel(channel, cardPubKey, wCardPubKeys);
   }
