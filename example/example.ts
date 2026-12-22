@@ -8,11 +8,14 @@ import { CryptoUtils } from "../dist/crypto-utils.js";
 import { GlobalPlatformCommandset } from "../dist/global-platform-commandset.js";
 import { GlobalPlatformConstants } from "../dist/global-platform-constants.js";
 import { SCP02Keys } from "../dist/scp02-keys.js";
+import { CryptoUtils } from "../dist/crypto-utils.js";
 
 const pcsc = pcsclite();
 
 const ownCardManagerKey = new Uint8Array(16).fill(0x11);
 const ownCardManagerKeys = new SCP02Keys(ownCardManagerKey, ownCardManagerKey, ownCardManagerKey);
+const zerosKey = new Uint8Array(16);
+const seqKey = new Uint8Array([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f]);
 
 const caPubKey = new Uint8Array([
   0x02, 0x58, 0x77, 0x22, 0x0a, 0xaa, 0xe6, 0xe5,
@@ -189,9 +192,18 @@ function createChannel(): any {
               console.log("Key information template: " + hx(keyInfo));
 
               console.log("Opening the card manager's secure channel");
-              await gpCmdSet.openSecureChannel(false, [ownCardManagerKeys]);
+              await gpCmdSet.openSecureChannel(false, [ownCardManagerKeys, new SCP02Keys(zerosKey, zerosKey, zerosKey), new SCP02Keys(seqKey, seqKey, seqKey)]);
               let session = gpCmdSet.scp02Session;
-              let matched = session.fallbackKeys ? "GlobalPlatform default" : (session.staticKeys === ownCardManagerKeys ? "own key" : "development key");
+              let matched = "development key";
+              if (session.fallbackKeys) {
+                matched = "GlobalPlatform default";
+              } else if (session.staticKeys === ownCardManagerKeys) {
+                matched = "own key";
+              } else if (session.staticKeys && CryptoUtils.Uint8ArrayEqual(session.staticKeys.encKey, zerosKey)) {
+                matched = "zeros key";
+              } else if (session.staticKeys && CryptoUtils.Uint8ArrayEqual(session.staticKeys.encKey, seqKey)) {
+                matched = "000102.. key";
+              }
               console.log("Card manager key: " + matched);
 
               console.log("Reading the card manager's status");
